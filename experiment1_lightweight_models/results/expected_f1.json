@@ -1,0 +1,10 @@
+{
+  "tinybert_fp32": 0.9911,
+  "tinybert_int8": 0.9906,
+  "mobilebert_fp32": 0.9911,
+  "mobilebert_int8": 0.9906,
+  "distilbert_fp32": 0.9935,
+  "distilbert_int8": 0.9931,
+  "bert_fp32": 0.9929,
+  "bert_int8": 0.9922
+}
