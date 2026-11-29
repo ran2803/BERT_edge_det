@@ -1,0 +1,25 @@
+{
+  "date": "2026-11-29 08:19",
+  "gpu": "NVIDIA GeForce RTX 5060 Laptop GPU",
+  "cpu": "AMD Ryzen 9 8945HX with Radeon Graphics",
+  "os": "Windows-11-10.0.26200-SP0",
+  "python": "3.13.17",
+  "torch": "2.11.0+cu128",
+  "cuda": "12.8",
+  "transformers": "5.24.1",
+  "seed": 42,
+  "extra_seeds": [
+    43,
+    44
+  ],
+  "max_len": 64,
+  "batch_size": 32,
+  "epochs": 4,
+  "latency_threads": 4,
+  "models": {
+    "tinybert": "huawei-noah/TinyBERT_General_4L_312D",
+    "mobilebert": "google/mobilebert-uncased",
+    "distilbert": "distilbert-base-uncased",
+    "bert": "bert-base-uncased"
+  }
+}

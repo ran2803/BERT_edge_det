@@ -1,0 +1,12 @@
+# Install the CUDA build of torch first (see README), then: pip install -r requirements.txt
+torch
+transformers
+scikit-learn
+scipy
+pandas
+numpy
+matplotlib
+tabulate
+onnx
+onnxscript
+onnxruntime
