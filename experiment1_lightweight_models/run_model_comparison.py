@@ -746,22 +746,28 @@ def chart_tradeoff(results):
 
 
 def chart_confusion(results):
+    # One small matrix per model in a single row. Only the first panel gets the
+    # Ham/Spam row labels so they don't run into the panel next to it.
     names = list(results)
-    fig, axes = plt.subplots(1, len(names), figsize=(3.4 * len(names), 3.4))
+    fig, axes = plt.subplots(1, len(names), figsize=(1.1 * len(names), 1.55), sharey=True)
+    fig.subplots_adjust(wspace=0.08)
     axes = np.atleast_1d(axes)
-    for ax, n in zip(axes, names):
+    for i, (ax, n) in enumerate(zip(axes, names)):
         r = results[n]
         cm = confusion_matrix(r["labels"], (r["probs"] >= 0.5).astype(int), labels=[0, 1])
         ax.imshow(cm, cmap="Blues")
-        for i in range(2):
-            for j in range(2):
-                ax.text(j, i, f"{cm[i, j]}", ha="center", va="center", fontsize=11,
-                        color="white" if cm[i, j] > cm.max() / 2 else "#0b0b0b")
+        for row in range(2):
+            for col in range(2):
+                ax.text(col, row, f"{cm[row, col]:,}", ha="center", va="center", fontsize=8,
+                        color="white" if cm[row, col] > cm.max() / 2 else "#0b0b0b")
         ax.set_xticks([0, 1], ["Ham", "Spam"])
         ax.set_yticks([0, 1], ["Ham", "Spam"])
-        ax.set_xlabel("Predicted", fontsize=9)
-        ax.set_ylabel("Actual", fontsize=9)
-        ax.set_title(r["label"], fontsize=10)
+        ax.tick_params(length=0, labelsize=8)
+        title = "TF-IDF baseline" if n == "baseline" else r["label"]
+        ax.set_title(title, fontsize=8.5)
+        if i == 0:
+            ax.set_ylabel("Actual", fontsize=9)
+    fig.supxlabel("Predicted", fontsize=9, y=-0.04)
     save_fig(fig, "confusion_matrices.png")
 
 

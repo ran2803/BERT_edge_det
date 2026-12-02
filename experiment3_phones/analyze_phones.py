@@ -24,6 +24,7 @@ Run from this folder (experiment3_phones/):
 
 # Imports ---------------------------------------------------
 
+import csv
 import glob
 import os
 
@@ -65,12 +66,55 @@ THERMAL_NAMES = {-1: "n/a", 0: "none", 1: "light", 2: "moderate", 3: "severe", 4
 
 # Loading ---------------------------------------------------
 
+def read_summary(path):
+    # Reads one summary file. Older app builds wrote the ONNX session object
+    # ("OrtSession(numInputs=2,numOutputs=1)") into the session column, and its comma
+    # shifts those rows by one field, so the two halves are dropped back into one blank column.
+    with open(path, newline="", encoding="utf-8") as f:
+        rows = list(csv.reader(f))
+    header, body = rows[0], rows[1:]
+    fixed = []
+    for row in body:
+        if len(row) == len(header) + 1 and row[header.index("session")].startswith("OrtSession("):
+            row = row[:header.index("session")] + [""] + row[header.index("session") + 2:]
+        fixed.append(row)
+    df = pd.DataFrame(fixed, columns=header)
+    return df.mask(df == "")
+
+
+def rebuild_sessions(df):
+    # A "Run all" press starts at trial 1, position 1, so every run after that row (on the
+    # same phone) belongs to the same session until the next trial 1, position 1
+    df = df.sort_values(["device", "timestamp"]).copy()
+    in_run_all = df["trial"].fillna(0) > 0
+    starts = in_run_all & (df["trial"] == 1) & (df["position"] == 1)
+    df["session"] = df["timestamp"].where(starts)
+    df.loc[in_run_all, "session"] = df.loc[in_run_all].groupby("device")["session"].ffill()
+    df.loc[~in_run_all & (df["model"] != "idle_baseline"), "session"] = np.nan
+    return df
+
+
 def load_summaries():
     files = glob.glob(os.path.join(PHONES_DIR, "**", "summary_*.csv"), recursive=True)
     if not files:
         raise FileNotFoundError(f"No summary_*.csv files found under {PHONES_DIR}")
-    df = pd.concat([pd.read_csv(f) for f in files], ignore_index=True)
-    print(f"Loaded {len(df)} rows from {len(files)} phone summary files")
+    df = pd.concat([read_summary(f) for f in files], ignore_index=True)
+
+    # Each export to Downloads can leave a copy like "summary_X (3).csv" with all earlier rows,
+    # so the same run shows up many times. Keep one row per run.
+    df = df.drop_duplicates(subset=["device", "timestamp", "model"]).reset_index(drop=True)
+
+    # Back to numbers and booleans, since everything was read as text
+    for col in df.columns:
+        if col in ("timestamp", "device", "model", "session", "latency_file", "android_version"):
+            continue
+        if df[col].isin(["true", "false"]).any():
+            df[col] = df[col].map({"true": True, "false": False})
+        else:
+            df[col] = pd.to_numeric(df[col], errors="coerce")
+
+    df = rebuild_sessions(df)
+    print(f"Loaded {len(df)} unique runs from {len(files)} phone summary files")
     return df
 
 
@@ -111,7 +155,9 @@ def prepare_runs(df):
     # Subtract the idle (screen on, no model) power if a baseline was recorded on that phone
     runs["idle_power_w"] = np.nan
     for device, rows in idle.groupby("device"):
-        rows = rows[rows["plugged"] == False].dropna(subset=["energy_j"])
+        # A reading of exactly 0 means the battery counter never moved (it sits still at 100%),
+        # not that the screen used no power, so those baselines are skipped
+        rows = rows[(rows["plugged"] == False) & (rows["charge_used_uah"] > 0)].dropna(subset=["energy_j"])
         if len(rows):
             p_idle = (rows["energy_j"] / rows["duration_s"]).mean()
             runs.loc[runs["device"] == device, "idle_power_w"] = p_idle
@@ -130,6 +176,17 @@ def prepare_runs(df):
 
 def average_trials(runs):
     # One row per phone and model: the mean of its trials, plus the spread across trials
+
+    # The battery counter reads low for the first few minutes on a full battery, so a run that
+    # started at 100% keeps its latency and F1 but its energy is left out, as long as the same
+    # model has other trials to use instead
+    runs = runs.copy()
+    energy_cols = [c for c in ["energy_j", "charge_used_uah", "energy_per_1000_msgs_j", "model_energy_per_1000_j",
+                               "avg_power_w", "energy_err_j", "energy_err_pct", "energy_per_1000_err_j"] if c in runs.columns]
+    others = runs.groupby(["device", "model"])["started_full"].transform(lambda s: (~s).sum())
+    drop_energy = runs["started_full"] & (others > 0)
+    runs.loc[drop_energy, energy_cols] = np.nan
+
     numeric = runs.select_dtypes("number").columns
     groups = runs.groupby(["device", "model"])
     avg = groups[numeric].mean()
@@ -176,6 +233,24 @@ def load_latencies(all_runs):
     # No latency_file column: keep only the latest file per phone and model (matches pick_runs)
     latest = lat.groupby(["device", "model"])["file"].max().reset_index()
     return lat.merge(latest, on=["device", "model", "file"])
+
+
+def compute_slowdown(lat):
+    # Sustained-performance ratio S for every run: median latency of the last 10% of
+    # messages over the median of the first 10%, in the order they ran.
+    # S close to 1 means the phone kept its speed, S > 1 means it slowed down (throttled).
+    rows = []
+    for (device, model, name), sub in lat.groupby(["device", "model", "file"], sort=False):
+        t = sub["latency_ms"].to_numpy()
+        tenth = max(1, len(t) // 10)
+        rows.append({"device": device, "model": model, "file": name,
+                     "slowdown": np.median(t[-tenth:]) / np.median(t[:tenth])})
+    per_run = pd.DataFrame(rows)
+
+    # Average the trials of each phone and model, same as the other metrics
+    per_model = per_run.groupby(["device", "model"])["slowdown"].agg(["mean", "std"]).reset_index()
+    per_model.columns = ["device", "model", "slowdown", "slowdown_std"]
+    return per_run, per_model
 
 
 def load_laptop():
@@ -398,7 +473,7 @@ def build_table(runs):
             energy_col = "model_energy_per_1000_j" if pd.notna(r["model_energy_per_1000_j"]) else "energy_per_1000_msgs_j"
             notes = []
             if r["started_full"]:
-                notes.append("started at 100%")
+                notes.append("a trial started at 100% (its energy left out)")
             if r["throttled"]:
                 notes.append("a trial ended throttled")
             spread = f" ± {r['latency_median_std_ms']:.2f}" if r["n_trials"] > 1 else ""
@@ -414,6 +489,8 @@ def build_table(runs):
                 "Avg Power (W)": f"{r['avg_power_w']:.2f}",
                 "Peak RAM (MB)": f"{r['peak_pss_mb']:.0f}",
                 "Temp (C)": f"{r['temp_start_c']:.1f} -> {r['temp_end_c']:.1f}",
+                "S": (f"{r['slowdown']:.2f}" + (f" ± {r['slowdown_std']:.2f}" if r["n_trials"] > 1 else ""))
+                     if pd.notna(r.get("slowdown")) else "",
                 "Thermal End": THERMAL_NAMES.get(int(r["thermal_end"]), str(r["thermal_end"])),
                 "Notes": ", ".join(notes),
             })
@@ -472,6 +549,11 @@ def main():
     runs = average_trials(all_runs)   # One row per phone and model
     laptop = load_laptop()
     lat = load_latencies(all_runs)
+
+    # Sustained-performance ratio S, one value per run, then averaged over the trials
+    slowdown_runs, slowdown = compute_slowdown(lat)
+    runs = runs.merge(slowdown, on=["device", "model"], how="left")
+    slowdown_runs.to_csv(os.path.join(OUT_DIR, "phone_slowdown_per_run.csv"), index=False)
 
     for device in PHONES:
         sub = runs[runs["device"] == device]
