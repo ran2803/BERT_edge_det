@@ -1,3 +1,19 @@
-/__pycache__
-/outputs
-/synonym_mapping.csv
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Experiment 1: big generated files, made again by run_model_comparison.py
+experiment1_lightweight_models/results/*/best_model/
+experiment1_lightweight_models/results/*/*.onnx
+experiment1_lightweight_models/results/*/*.onnx.data
+experiment1_lightweight_models/results/*/*.pkl
+experiment1_lightweight_models/results/*/*.pt
+experiment1_lightweight_models/results/test_tokens_*.json
+
+# Experiment 2: trained models and outputs, made again by BERT_var.py and get_syn.py
+experiment2_madlib/outputs/
+experiment2_madlib/synonym_mapping.csv
+
+# Logs
+*_log.txt

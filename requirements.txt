@@ -10,3 +10,8 @@ tabulate
 onnx
 onnxscript
 onnxruntime
+
+# Experiment 2 (synonym replacement)
+nltk
+requests
+beautifulsoup4

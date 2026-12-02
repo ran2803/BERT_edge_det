@@ -478,7 +478,8 @@ class MainActivity : AppCompatActivity() {
         val env = OrtEnvironment.getEnvironment()
         val options = OrtSession.SessionOptions().apply { setIntraOpNumThreads(NUM_THREADS) }
         val loadStart = System.nanoTime()
-        val session = env.createSession(assetToFile(spec.modelAsset).absolutePath, options)
+        // Named ortSession so it doesn't hide the benchmark session id passed into this function
+        val ortSession = env.createSession(assetToFile(spec.modelAsset).absolutePath, options)
         val loadMs = (System.nanoTime() - loadStart) / 1e6
         val shape = longArrayOf(1, test.maxLen.toLong())
 
@@ -487,7 +488,7 @@ class MainActivity : AppCompatActivity() {
         fun infer(i: Int): FloatArray =
             OnnxTensor.createTensor(env, LongBuffer.wrap(test.ids[i]), shape).use { ids ->
                 OnnxTensor.createTensor(env, LongBuffer.wrap(test.mask[i]), shape).use { mask ->
-                    session.run(mapOf("input_ids" to ids, "attention_mask" to mask)).use { out ->
+                    ortSession.run(mapOf("input_ids" to ids, "attention_mask" to mask)).use { out ->
                         (out[0].value as Array<FloatArray>)[0]
                     }
                 }
@@ -538,7 +539,7 @@ class MainActivity : AppCompatActivity() {
         val durationS = (System.nanoTime() - start) / 1e9
         val after = batterySnap()
         val thermalEnd = thermalStatus()
-        session.close()
+        ortSession.close()
         options.close()
 
         if (stopRequested) {
